@@ -68,6 +68,15 @@ def discover_until_boundary(latest: str, max_pages: int) -> tuple[dict[str, str]
             if number in visited:
                 continue
             response = session.get(url, timeout=30)
+
+            if response.status_code == 429:
+                print(
+                    "BA HTTP 429: "
+                    f"Retry-After={response.headers.get('Retry-After', 'not provided')}; "
+                    f"Date={response.headers.get('Date', 'not provided')}",
+                    flush=True,
+                )
+
             response.raise_for_status()
             on_page, pagination = parse_page(response.text, response.url)
             print(f"Page {number}: HTTP {response.status_code}, Germany Excel: "

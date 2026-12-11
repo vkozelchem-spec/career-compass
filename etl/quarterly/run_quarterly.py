@@ -216,16 +216,20 @@ def main() -> None:
     if not new:
         print("NO NEW QUARTERS: nothing to prepare")
         print("Production untouched; no files downloaded or modified")
+        print("ETL_STATUS=NO_UPDATE", flush=True)
         return
     print("Missing quarters:", ", ".join(new))
     if not args.prepare:
         print("READ-ONLY: nothing downloaded or modified. Use --prepare to stage the update.")
+        print("ETL_STATUS=NEW_QUARTER", flush=True)
         return
     prepare(history, new, args.pages)
+    print("ETL_STATUS=NEW_QUARTER", flush=True)
 
 
 if __name__ == "__main__":
     try:
         main()
     except Exception as exc:
+        print("ETL_STATUS=ETL_ERROR", flush=True)
         raise SystemExit(f"QUARTERLY ETL STOPPED: {type(exc).__name__}: {exc}") from exc

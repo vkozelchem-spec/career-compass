@@ -20,4 +20,26 @@ $exitCode = $LASTEXITCODE
 
 "Exit code: $exitCode" | Tee-Object -FilePath $log -Append
 
+$statusLines = @(Get-Content -LiteralPath $log |
+    Where-Object { $_ -match '^ETL_STATUS=' })
+
+$status = "ETL_ERROR"
+
+if ($exitCode -eq 0 -and $statusLines.Count -eq 1) {
+    switch -CaseSensitive ($statusLines[0]) {
+        "ETL_STATUS=NO_UPDATE" {
+            $status = "NO_UPDATE"
+        }
+        "ETL_STATUS=NEW_QUARTER" {
+            $status = "NEW_QUARTER"
+        }
+    }
+}
+
+"MONITOR_STATUS=$status" | Tee-Object -FilePath $log -Append
+
+if ($status -eq "ETL_ERROR" -and $exitCode -eq 0) {
+    $exitCode = 1
+}
+
 exit $exitCode

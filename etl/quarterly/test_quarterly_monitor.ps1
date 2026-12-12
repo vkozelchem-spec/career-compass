@@ -30,7 +30,7 @@ try {
         $code += "raise SystemExit($($case.PythonExit))"
         Set-Content -LiteralPath $mock -Value $code -Encoding ASCII
 
-        $output = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $wrapper)
+        $output = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $wrapper -SkipNotifications)
         $actualExit = $LASTEXITCODE
         $logs = @(Get-ChildItem -LiteralPath $logDir -Filter "*.log" -File)
         if ($logs.Count -ne 1) {
@@ -45,6 +45,19 @@ try {
             $statusLines[0] -cne $expected -or
             @($output | Where-Object { $_ -ceq $expected }).Count -ne 1) {
             throw "$($case.Name): FAIL; exit=$actualExit; status=$($statusLines -join ', '); output=$($output -join ' | ')"
+        }
+        $expectedNotification = if ($case.Status -eq "NO_UPDATE") {
+            "NOTIFICATION_STATUS=NOT_REQUIRED"
+        }
+        else {
+            "NOTIFICATION_STATUS=SKIPPED"
+        }
+        $notificationLines = @(Get-Content -LiteralPath $logs[0].FullName |
+            Where-Object { $_ -match '^NOTIFICATION_STATUS=' })
+        if ($notificationLines.Count -ne 1 -or
+            $notificationLines[0] -cne $expectedNotification -or
+            @($output | Where-Object { $_ -ceq $expectedNotification }).Count -ne 1) {
+            throw "$($case.Name): unexpected notification status: $($notificationLines -join ', ')"
         }
         Write-Host "$($case.Name): PASS ($expected, exit=$actualExit)"
     }

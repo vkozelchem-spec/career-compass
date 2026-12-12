@@ -1,3 +1,7 @@
+param(
+    [switch]$SkipNotifications
+)
+
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 
 $python = "C:\Users\heinr\miniconda3\envs\career_compass\python.exe"
@@ -41,5 +45,31 @@ if ($exitCode -eq 0 -and $statusLines.Count -eq 1) {
 if ($status -eq "ETL_ERROR" -and $exitCode -eq 0) {
     $exitCode = 1
 }
+
+$notificationStatus = "NOT_REQUIRED"
+
+if ($status -ne "NO_UPDATE") {
+    if ($SkipNotifications) {
+        $notificationStatus = "SKIPPED"
+    }
+    else {
+        try {
+            Import-Module BurntToast -ErrorAction Stop
+            if ($status -eq "NEW_QUARTER") {
+                New-BurntToastNotification -Text "Career Compass - New quarterly data available", "New BA Employed data detected. Production data remains unchanged." -ErrorAction Stop | Out-Null
+            }
+            else {
+                New-BurntToastNotification -Text "Career Compass - Quarterly ETL error", "Please check the ETL log: $log" -ErrorAction Stop | Out-Null
+            }
+            $notificationStatus = "SENT"
+        }
+        catch {
+            $notificationStatus = "FAILED"
+            "Notification error: $($_.Exception.Message)" | Tee-Object -FilePath $log -Append
+        }
+    }
+}
+
+"NOTIFICATION_STATUS=$notificationStatus" | Tee-Object -FilePath $log -Append
 
 exit $exitCode

@@ -11,7 +11,9 @@ Production publication must be run separately using publish_quarterly.py.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -125,17 +127,46 @@ def missing_periods(found: dict[str, str], latest: str) -> list[str]:
 
 
 def staging_write(frame: pd.DataFrame, target: Path) -> str:
-    """Never overwrite staging. Reuse only if exactly identical."""
+    """Atomically create staging. Never overwrite existing files."""
     if target.is_symlink():
         raise RuntimeError(f"Refusing symlinked staging file: {target}")
+
     if target.exists():
-        pd.testing.assert_frame_equal(pd.read_parquet(target), frame, check_exact=True)
+        pd.testing.assert_frame_equal(
+            pd.read_parquet(target), frame, check_exact=True
+        )
         return f"REUSED (verified): {target}"
-    # Exclusive creation; no replacing an existing staging file.
-    with target.open("xb") as handle:
-        frame.to_parquet(handle, index=False)
-    pd.testing.assert_frame_equal(pd.read_parquet(target), frame, check_exact=True)
-    return f"CREATED (read-back PASS): {target}"
+
+    temp_path = None
+
+    try:
+        # Write to a unique temporary file in the same directory.
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            dir=target.parent,
+            delete=False,
+        ) as handle:
+            temp_path = Path(handle.name)
+            frame.to_parquet(handle, index=False)
+            handle.flush()
+            os.fsync(handle.fileno())
+
+        # Verify the complete file before exposing its final name.
+        pd.testing.assert_frame_equal(
+            pd.read_parquet(temp_path), frame, check_exact=True
+        )
+
+        # Atomic creation without overwriting an existing target.
+        os.link(temp_path, target)
+
+        return f"CREATED (read-back PASS): {target}"
+
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+
 
 
 def verify_stage_locations() -> None:

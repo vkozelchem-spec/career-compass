@@ -126,6 +126,23 @@ def preflight(production: Path, staging_dir: Path):
         raise FileNotFoundError(f"No combined quarterly candidates in {staging_dir}")
     filename_month = max(candidates)
     candidate_path = candidates[filename_month]
+
+    return validate_candidate(
+        production,
+        candidate_path,
+        history,
+        historical_quarters,
+        filename_month,
+    )
+
+
+def validate_candidate(
+    production: Path,
+    candidate_path: Path,
+    history: pd.DataFrame,
+    historical_quarters: pd.PeriodIndex,
+    filename_month: pd.Period,
+):
     candidate = pd.read_parquet(candidate_path)
     candidate_quarters = check_frame(candidate, "Staging")
     if not history.dtypes.equals(candidate.dtypes):

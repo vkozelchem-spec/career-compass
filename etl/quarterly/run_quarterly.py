@@ -22,7 +22,13 @@ import requests
 
 from discover_quarterly import REPO, START_URL, parse_page
 from download_quarterly import RAW
-from publish_quarterly import REAL_PRODUCTION, REAL_STAGING, check_frame, sha256
+from publish_quarterly import (
+    REAL_PRODUCTION,
+    REAL_STAGING,
+    check_frame,
+    sha256,
+    validate_candidate,
+)
 from transform_quarterly import (
     LABELS_PATH, add_level_one, parse_workbook, validate,
 )
@@ -178,10 +184,54 @@ def verify_stage_locations() -> None:
         raise RuntimeError("Staging cannot coincide with production directory")
 
 
-def prepare(history: pd.DataFrame, new: list[str], pages: int) -> None:
+def prepare(history: pd.DataFrame, new: list[str], pages: int) -> str:
     verify_stage_locations()
     original_hash = sha256(REAL_PRODUCTION)
+
+    # Verify that the in-memory history still matches production.
+    current_history = pd.read_parquet(REAL_PRODUCTION)
+    pd.testing.assert_frame_equal(
+        current_history,
+        history,
+        check_exact=True,
+        check_dtype=True,
+    )
+    if sha256(REAL_PRODUCTION) != original_hash:
+        raise RuntimeError("Production changed during snapshot verification")
+
     source_frames: list[tuple[str, pd.DataFrame]] = []
+      # Check whether the required staging candidate already exists.
+    final_path = REAL_STAGING / f"employed_full_through_{new[-1]}.parquet"
+
+    if final_path.is_symlink():
+        raise RuntimeError(f"Refusing symlinked staging file: {final_path}")
+
+    if final_path.exists():
+        if not final_path.is_file():
+            raise RuntimeError(f"Invalid staging file: {final_path}")
+
+        print(f"EXISTING STAGING FOUND: {final_path}")
+
+        candidate_hash_before = sha256(final_path)
+
+        _, production_hash, candidate_hash, _ = validate_candidate(
+            REAL_PRODUCTION,
+            final_path,
+            history,
+            check_frame(history, "Production snapshot"),
+            pd.Period(new[-1], freq="M"),
+        )
+
+        if production_hash != original_hash or sha256(REAL_PRODUCTION) != original_hash:
+            raise RuntimeError("Production changed during staging validation")
+
+        if candidate_hash != candidate_hash_before or sha256(final_path) != candidate_hash_before:
+            raise RuntimeError("Staging changed during validation")
+
+        print("ALREADY PREPARED: existing staging passed validation")
+        print("Production unchanged: SHA256 PASS")
+        print("NOT PUBLISHED: publication requires a separate explicit command")
+        return "ALREADY_PREPARED"
     for period in new:
         excel = RAW / f"bo-heft-d-0-{period}-xlsx.xlsx"
         if excel.exists():
@@ -227,6 +277,7 @@ def prepare(history: pd.DataFrame, new: list[str], pages: int) -> None:
     print(f"STAGING READY: {len(combined):,} rows, through {new[-1]}")
     print("Production unchanged: SHA256 PASS")
     print("NOT PUBLISHED: publication requires a separate explicit command")
+    return "STAGING_READY"
 
 
 def main() -> None:

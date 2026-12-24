@@ -35,6 +35,10 @@ class TestQuarterlyPreflight(unittest.TestCase):
             self.staging / "employed_full_through_202606.parquet"
         )
 
+        self.marker = run_quarterly.manifest_path(
+            self.final_path
+        )
+
         self.history = pd.DataFrame({
             "report_date": pd.to_datetime(["2026-03-01"]),
             "occupation_level": [3],
@@ -114,6 +118,16 @@ class TestQuarterlyPreflight(unittest.TestCase):
         self.assertTrue(self.quarter_path.is_file())
         self.assertTrue(self.final_path.is_file())
 
+        self.assertTrue(self.marker.is_file())
+
+        run_quarterly.verify_manifest(
+            self.marker,
+            "202606",
+            run_quarterly.sha256(self.production),
+            run_quarterly.sha256(self.final_path),
+            len(self.expected),
+        )
+
         pd.testing.assert_frame_equal(
             pd.read_parquet(self.quarter_path),
             self.additional,
@@ -147,6 +161,7 @@ class TestQuarterlyPreflight(unittest.TestCase):
                 self.prepare()
 
         self.assertTrue(self.final_path.is_file())
+        self.assertFalse(self.marker.exists())
         self.assert_production_unchanged()
 
     def test_production_changed_during_preflight(self):
@@ -174,6 +189,7 @@ class TestQuarterlyPreflight(unittest.TestCase):
                 self.prepare()
 
         self.assertTrue(self.final_path.is_file())
+        self.assertFalse(self.marker.exists())
 
         pd.testing.assert_frame_equal(
             pd.read_parquet(self.production),
@@ -187,6 +203,82 @@ class TestQuarterlyPreflight(unittest.TestCase):
             check_exact=True,
         )
 
+    def test_manifest_creation_failure(self):
+        with patch.object(
+            run_quarterly,
+            "write_manifest",
+            side_effect=OSError(
+                "Simulated manifest write failure"
+            ),
+        ) as manifest_writer:
+            with self.assertRaisesRegex(
+                OSError,
+                "Simulated manifest write failure",
+            ):
+                self.prepare()
+
+        manifest_writer.assert_called_once()
+
+        self.assertTrue(self.quarter_path.is_file())
+        self.assertTrue(self.final_path.is_file())
+        self.assertFalse(self.marker.exists())
+
+        pd.testing.assert_frame_equal(
+            pd.read_parquet(self.final_path),
+            self.expected,
+            check_exact=True,
+        )
+
+        self.assert_production_unchanged()
+
+        final_bytes = self.final_path.read_bytes()
+        quarter_bytes = self.quarter_path.read_bytes()
+
+        with patch(
+            "subprocess.run",
+            side_effect=AssertionError(
+                "Unexpected download"
+            ),
+        ), patch.object(
+            run_quarterly,
+            "parse_workbook",
+            side_effect=AssertionError(
+                "Unexpected transformation"
+            ),
+        ), patch.object(
+            run_quarterly,
+            "staging_write",
+            side_effect=AssertionError(
+                "Unexpected staging write"
+            ),
+        ), patch.object(
+            run_quarterly,
+            "write_manifest",
+            side_effect=AssertionError(
+                "Unexpected manifest creation"
+            ),
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "Parquet exists without manifest",
+            ):
+                run_quarterly.prepare(
+                    self.history,
+                    ["202606"],
+                    1,
+                )
+
+        self.assertEqual(
+            self.final_path.read_bytes(),
+            final_bytes,
+        )
+        self.assertEqual(
+            self.quarter_path.read_bytes(),
+            quarter_bytes,
+        )
+        self.assertFalse(self.marker.exists())
+        self.assert_production_unchanged()
+
     def test_prepare_then_reuse(self):
         first_result = self.prepare()
 
@@ -194,6 +286,7 @@ class TestQuarterlyPreflight(unittest.TestCase):
 
         final_bytes = self.final_path.read_bytes()
         quarter_bytes = self.quarter_path.read_bytes()
+        manifest_bytes = self.marker.read_bytes()
 
         with patch(
             "subprocess.run",
@@ -228,6 +321,11 @@ class TestQuarterlyPreflight(unittest.TestCase):
         self.assertEqual(
             self.quarter_path.read_bytes(),
             quarter_bytes,
+        )
+
+        self.assertEqual(
+            self.marker.read_bytes(),
+            manifest_bytes,
         )
 
         self.assert_production_unchanged()

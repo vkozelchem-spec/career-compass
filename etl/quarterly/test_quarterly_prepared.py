@@ -1,4 +1,4 @@
-
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,7 +6,11 @@ from unittest.mock import patch
 
 import pandas as pd
 import run_quarterly
-
+from staging_manifest import (
+    manifest_path,
+    build_manifest,
+    write_manifest,
+)
 
 class TestQuarterlyPrepared(unittest.TestCase):
 
@@ -50,6 +54,19 @@ class TestQuarterlyPrepared(unittest.TestCase):
         self.history.to_parquet(self.production, index=False)
         self.candidate.to_parquet(self.target, index=False)
 
+        self.marker = manifest_path(self.target)
+
+        manifest = build_manifest(
+            "202606",
+            run_quarterly.sha256(self.production),
+            run_quarterly.sha256(self.target),
+            len(self.candidate),
+        )
+
+        write_manifest(self.marker, manifest)
+
+        self.manifest_bytes = self.marker.read_bytes()
+
         self.production_bytes = self.production.read_bytes()
         self.candidate_bytes = self.target.read_bytes()
 
@@ -90,16 +107,96 @@ class TestQuarterlyPrepared(unittest.TestCase):
             self.target.read_bytes(),
             self.candidate_bytes,
         )
+        self.assertEqual(
+            self.marker.read_bytes(),
+            self.manifest_bytes,
+        )
         self.assertEqual(list(self.raw.iterdir()), [])
         self.assertEqual(
-            list(self.staging.iterdir()),
-            [self.target],
+            set(self.staging.iterdir()),
+            {self.target, self.marker},
         )
 
     def test_already_prepared(self):
         result = self.prepare()
 
         self.assertEqual(result, "ALREADY_PREPARED")
+        self.assert_files_unchanged()
+
+    def test_missing_manifest(self):
+        self.marker.unlink()
+
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "Parquet exists without manifest",
+        ):
+            self.prepare()
+
+        self.assertEqual(
+            self.production.read_bytes(),
+            self.production_bytes,
+        )
+        self.assertEqual(
+            self.target.read_bytes(),
+            self.candidate_bytes,
+        )
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(list(self.raw.iterdir()), [])
+        self.assertEqual(
+            set(self.staging.iterdir()),
+            {self.target},
+        )
+
+    def test_manifest_without_parquet(self):
+        self.target.unlink()
+
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "Manifest exists without staging",
+        ):
+            self.prepare()
+
+        self.assertEqual(
+            self.production.read_bytes(),
+            self.production_bytes,
+        )
+        self.assertEqual(
+            self.marker.read_bytes(),
+            self.manifest_bytes,
+        )
+        self.assertFalse(self.target.exists())
+        self.assertEqual(list(self.raw.iterdir()), [])
+        self.assertEqual(
+            set(self.staging.iterdir()),
+            {self.marker},
+        )
+
+    def test_corrupted_manifest(self):
+        self.marker.write_text(
+            "Invalid JSON data",
+            encoding="utf-8",
+        )
+
+        self.manifest_bytes = self.marker.read_bytes()
+
+        with self.assertRaises(json.JSONDecodeError):
+            self.prepare()
+
+        self.assert_files_unchanged()
+
+    def test_modified_new_data(self):
+        changed = self.candidate.copy()
+        changed.loc[1, "employed"] = 999
+        changed.to_parquet(self.target, index=False)
+
+        self.candidate_bytes = self.target.read_bytes()
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Manifest mismatch: staging_sha256",
+        ):
+            self.prepare()
+
         self.assert_files_unchanged()
 
     def test_modified_historical_data(self):

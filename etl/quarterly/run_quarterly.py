@@ -29,6 +29,15 @@ from publish_quarterly import (
     sha256,
     validate_candidate,
 )
+
+from staging_manifest import (
+    manifest_path,
+    build_manifest,
+    write_manifest,
+    read_manifest,
+    verify_manifest,
+)
+
 from transform_quarterly import (
     LABELS_PATH, add_level_one, parse_workbook, validate,
 )
@@ -188,8 +197,8 @@ def validate_staging(
     final_path: Path,
     period: str,
     original_hash: str,
-) -> None:
-    """Validate staging and verify file stability during validation."""
+) -> tuple[str, str, int]:
+    """Validate staging and return verified metadata."""
     verify_stage_locations()
 
     if final_path.is_symlink() or not final_path.is_file():
@@ -197,7 +206,7 @@ def validate_staging(
 
     candidate_hash_before = sha256(final_path)
 
-    _, production_hash, candidate_hash, _ = validate_candidate(
+    _, production_hash, candidate_hash, row_count = validate_candidate(
         REAL_PRODUCTION,
         final_path,
         history,
@@ -210,6 +219,8 @@ def validate_staging(
 
     if candidate_hash != candidate_hash_before or sha256(final_path) != candidate_hash_before:
         raise RuntimeError("Staging changed during validation")
+
+    return production_hash, candidate_hash, row_count
 
 def prepare(history: pd.DataFrame, new: list[str], pages: int) -> str:
     verify_stage_locations()
@@ -228,7 +239,13 @@ def prepare(history: pd.DataFrame, new: list[str], pages: int) -> str:
 
       # Check whether the required staging candidate already exists.
     final_path = REAL_STAGING / f"employed_full_through_{new[-1]}.parquet"
+    marker = manifest_path(final_path)
 
+    if marker.is_symlink():
+        raise RuntimeError(f"Refusing symlinked manifest: {marker}")
+
+    if marker.exists() and not final_path.is_file():
+        raise RuntimeError(f"Manifest exists without staging: {marker}")
     if final_path.is_symlink():
         raise RuntimeError(f"Refusing symlinked staging file: {final_path}")
 
@@ -236,10 +253,39 @@ def prepare(history: pd.DataFrame, new: list[str], pages: int) -> str:
         if not final_path.is_file():
             raise RuntimeError(f"Invalid staging file: {final_path}")
 
+        if not marker.is_file():
+            raise RuntimeError(
+                f"Incomplete staging: Parquet exists without manifest: "
+                f"{final_path}"
+            )
+
         print(f"EXISTING STAGING FOUND: {final_path}")
 
-        validate_staging(history, final_path, new[-1], original_hash)
+        read_manifest(marker)
 
+        production_hash, candidate_hash, row_count = validate_staging(
+            history, final_path, new[-1], original_hash
+        )
+
+        verify_manifest(
+            marker,
+            new[-1],
+            production_hash,
+            candidate_hash,
+            row_count,
+        )
+
+        if sha256(REAL_PRODUCTION) != production_hash:
+            raise RuntimeError(
+                "Production changed during manifest verification"
+            )
+
+        if sha256(final_path) != candidate_hash:
+            raise RuntimeError(
+                "Staging changed during manifest verification"
+            )
+
+        print(f"MANIFEST VERIFIED: {marker}")
         print("ALREADY PREPARED: existing staging passed validation")
         print("Production unchanged: SHA256 PASS")
         print("NOT PUBLISHED: publication requires a separate explicit command")
@@ -288,7 +334,43 @@ def prepare(history: pd.DataFrame, new: list[str], pages: int) -> str:
     print(staging_write(combined, final_path))
 
     print("FINAL STAGING VALIDATION")
-    validate_staging(history, final_path, new[-1], original_hash)
+
+    production_hash, candidate_hash, row_count = validate_staging(
+        history, final_path, new[-1], original_hash
+    )
+
+    manifest = build_manifest(
+        new[-1],
+        production_hash,
+        candidate_hash,
+        row_count,
+    )
+
+    verify_stage_locations()
+
+    if sha256(REAL_PRODUCTION) != production_hash:
+        raise RuntimeError("Production changed before manifest creation")
+
+    if sha256(final_path) != candidate_hash:
+        raise RuntimeError("Staging changed before manifest creation")
+
+    write_manifest(marker, manifest)
+
+    verify_manifest(
+        marker,
+        new[-1],
+        production_hash,
+        candidate_hash,
+        row_count,
+    )
+
+    if sha256(REAL_PRODUCTION) != production_hash:
+        raise RuntimeError("Production changed during manifest creation")
+
+    if sha256(final_path) != candidate_hash:
+        raise RuntimeError("Staging changed during manifest creation")
+
+    print(f"MANIFEST CREATED AND VERIFIED: {marker}")
 
     print(f"STAGING READY: {len(combined):,} rows, through {new[-1]}")
     print("Production unchanged: SHA256 PASS")

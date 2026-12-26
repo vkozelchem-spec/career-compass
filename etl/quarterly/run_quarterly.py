@@ -403,8 +403,12 @@ def main() -> None:
         print("READ-ONLY: nothing downloaded or modified. Use --prepare to stage the update.")
         print("ETL_STATUS=NEW_QUARTER", flush=True)
         return
-    prepare(history, new, args.pages)
-    print("ETL_STATUS=NEW_QUARTER", flush=True)
+    status = prepare(history, new, args.pages)
+
+    if status not in ("STAGING_READY", "ALREADY_PREPARED"):
+        raise RuntimeError(f"Unexpected preparation status: {status!r}")
+
+    print(f"ETL_STATUS={status}", flush=True)
 
 
 if __name__ == "__main__":

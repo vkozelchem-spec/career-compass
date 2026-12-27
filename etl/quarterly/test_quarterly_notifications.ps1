@@ -7,6 +7,10 @@ $cases = @(
     @{ Name = "ETL_ERROR_SENT"; Status = "ETL_ERROR"; Exit = 1; Notification = "SENT" }
     @{ Name = "NEW_QUARTER_FAILED"; Status = "NEW_QUARTER"; Exit = 0; Notification = "FAILED" }
     @{ Name = "ETL_ERROR_FAILED"; Status = "ETL_ERROR"; Exit = 1; Notification = "FAILED" }
+    @{ Name = "STAGING_READY_SENT"; Status = "STAGING_READY"; Exit = 0; Notification = "SENT" }
+    @{ Name = "STAGING_READY_FAILED"; Status = "STAGING_READY"; Exit = 0; Notification = "FAILED" }
+    @{ Name = "ALREADY_PREPARED"; Status = "ALREADY_PREPARED"; Exit = 0; Notification = "NOT_REQUIRED" }
+    @{ Name = "NO_UPDATE"; Status = "NO_UPDATE"; Exit = 0; Notification = "NOT_REQUIRED" }
 )
 
 try {

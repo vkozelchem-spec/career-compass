@@ -37,6 +37,12 @@ if ($exitCode -eq 0 -and $statusLines.Count -eq 1) {
         "ETL_STATUS=NEW_QUARTER" {
             $status = "NEW_QUARTER"
         }
+        "ETL_STATUS=STAGING_READY" {
+            $status = "STAGING_READY"
+        }
+        "ETL_STATUS=ALREADY_PREPARED" {
+            $status = "ALREADY_PREPARED"
+        }
     }
 }
 
@@ -48,7 +54,7 @@ if ($status -eq "ETL_ERROR" -and $exitCode -eq 0) {
 
 $notificationStatus = "NOT_REQUIRED"
 
-if ($status -ne "NO_UPDATE") {
+if ($status -notin @("NO_UPDATE", "ALREADY_PREPARED")) {
     if ($SkipNotifications) {
         $notificationStatus = "SKIPPED"
     }
@@ -57,6 +63,9 @@ if ($status -ne "NO_UPDATE") {
             Import-Module BurntToast -ErrorAction Stop
             if ($status -eq "NEW_QUARTER") {
                 New-BurntToastNotification -Text "Career Compass - New quarterly data available", "New BA Employed data detected. Production data remains unchanged." -ErrorAction Stop | Out-Null
+            }
+            elseif ($status -eq "STAGING_READY") {
+                New-BurntToastNotification -Text "Career Compass - Quarterly staging ready", "New BA Employed data prepared and validated. Production data remains unchanged. Publication pending." -ErrorAction Stop | Out-Null
             }
             else {
                 New-BurntToastNotification -Text "Career Compass - Quarterly ETL error", "Please check the ETL log: $log" -ErrorAction Stop | Out-Null
